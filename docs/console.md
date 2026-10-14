@@ -9,7 +9,7 @@ Scout provides two easy console commands for managing your indices.
 To import one or all indices you can run the following console command
 
 ```
-./craft scout/index/import <indexName?>
+php craft scout/index/import <indexName?>
 ```
 
 The `indexName` argument is not required, all your mappings will be imported when you omit it.
@@ -18,7 +18,7 @@ The `indexName` argument is not required, all your mappings will be imported whe
 Clearing an index is as easy as running a command in your console.
 
 ```
-./craft scout/index/flush <indexName?>
+php craft scout/index/flush <indexName?>
 ```
 
 As with the import command, `indexName` is not required.
@@ -29,5 +29,5 @@ When flushing, Scout will ask you to confirm that you really want to clear all t
 Does a flush/clear first and then imports the index again.
 
 ```
-./craft scout/index/refresh <indexName?>
+php craft scout/index/refresh <indexName?>
 ```

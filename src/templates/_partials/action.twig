@@ -1,6 +1,5 @@
-<form style="margin-bottom:4px;" method="post" accept-charset="UTF-8">
+<form style="margin-bottom:4px;" method="post" accept-charset="UTF-8" action="{{ actionUrl('scout/index/' ~ action.slug) }}">
     {{ csrfInput() }}
-    <input type="hidden" name="action" value="{{ 'scout/index/'~action.slug }}">
     <input type="hidden" name="index" value="{{ action.index }}">
     <input type="submit" class="{{ action.style ?? 'btn submit' }}" value="{{ action.name }}">
 </form>

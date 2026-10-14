@@ -22,7 +22,7 @@ Combining elementTypes also changes the `->transformer()` function - that should
 :::
 
 ```php
-->transformer(function (\craft\base\Element $element) {
+->transformer(function (\CraftCms\Cms\Element\Element $element) {
     return [
         'title' => $element->title
     ];

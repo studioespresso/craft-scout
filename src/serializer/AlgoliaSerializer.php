@@ -2,15 +2,12 @@
 
 namespace rias\scout\serializer;
 
-class AlgoliaSerializer extends \League\Fractal\Serializer\ArraySerializer
+use League\Fractal\Serializer\ArraySerializer;
+
+class AlgoliaSerializer extends ArraySerializer
 {
     /**
      * Serialize a collection.
-     *
-     * @param ?string $resourceKey
-     * @param array  $data
-     *
-     * @return array
      */
     public function collection(?string $resourceKey, array $data): array
     {

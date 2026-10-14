@@ -2,38 +2,37 @@
 
 namespace rias\scout\jobs;
 
-use Craft;
-use craft\base\Element;
-use craft\queue\BaseJob;
+use CraftCms\Cms\Element\Element;
+use CraftCms\Cms\Queue\Job;
+use CraftCms\Cms\Support\Facades\Elements;
 use rias\scout\behaviors\SearchableBehavior;
 use rias\scout\Scout;
 
-class IndexElement extends BaseJob
+class IndexElement extends Job
 {
-    /** @var int */
-    public int $id = 0;
-
-    /** @var int|null */
-    public int|null $siteId = null;
-
-    public function execute($queue): void
+    public function __construct(public int $id = 0, public ?int $siteId = null)
     {
-        $element = Craft::$app->getElements()->getElementById($this->id, null, $this->siteId);
+        parent::__construct();
+        $this->timeout = Scout::$plugin->getSettings()->ttr;
+    }
 
-        if (!$element) {
+    public function handle(): void
+    {
+        $element = Elements::getElementById($this->id, null, $this->siteId);
+
+        if (! $element instanceof Element) {
             return;
         }
 
-        $element->searchable();
+        SearchableBehavior::of($element)->searchable();
 
         // Only process the related elements if Scout is directed to
-        if (!Scout::$plugin->getSettings()->indexRelations) {
+        if (! Scout::$plugin->getSettings()->indexRelations) {
             return;
         }
 
-        $element->getRelatedElements()->each(function(Element $relatedElement) {
-            /* @var SearchableBehavior $relatedElement */
-            $relatedElement->searchable(false);
+        SearchableBehavior::of($element)->getRelatedElements()->each(function (Element $relatedElement) {
+            SearchableBehavior::of($relatedElement)->searchable(false);
         });
     }
 

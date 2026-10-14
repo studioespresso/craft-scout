@@ -90,7 +90,7 @@ class IndexSettings
 
     public static function create(array $indexSettings = []): self
     {
-        $new = new self();
+        $new = new self;
 
         if (isset($indexSettings['forwardToReplicas'])) {
             $new->forwardToReplicas = (bool) $indexSettings['forwardToReplicas'];
@@ -117,7 +117,7 @@ class IndexSettings
      * fluent method (e.g. `relevancyStrictness`). Existing settings with the
      * same key are overwritten.
      *
-     * @param array<string, mixed> $settings
+     * @param  array<string, mixed>  $settings
      */
     public function setSettings(array $settings): self
     {

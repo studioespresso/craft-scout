@@ -2,19 +2,15 @@
 
 namespace rias\scout\behaviors;
 
-use craft\base\Element;
-use craft\commerce\elements\Product;
-use craft\commerce\elements\Variant;
-use craft\elements\Asset;
-use craft\elements\Category;
-use craft\elements\Entry;
-use craft\elements\GlobalSet;
-use craft\elements\Tag;
-use craft\elements\User;
-use craft\helpers\ElementHelper;
-use craft\helpers\Queue;
+use CraftCms\Cms\Asset\Elements\Asset;
+use CraftCms\Cms\Element\Element;
+use CraftCms\Cms\Element\ElementHelper;
+use CraftCms\Cms\Entry\Elements\Entry;
+use CraftCms\Cms\Support\Facades\Plugins;
+use CraftCms\Cms\User\Elements\User;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 use League\Fractal\Manager;
 use League\Fractal\Resource\Item;
 use rias\scout\engines\Engine;
@@ -23,114 +19,116 @@ use rias\scout\jobs\MakeSearchable;
 use rias\scout\Scout;
 use rias\scout\ScoutIndex;
 use rias\scout\serializer\AlgoliaSerializer;
-use yii\base\Behavior;
-use yii\base\Event;
 
 /**
- * @mixin Element
- *
- * @property Element $owner
- * @property int $id
+ * Scout's element methods (`entry.searchable()`, `entry.shouldBeSearchable()`…). Craft 6 has no behaviors, so
+ * [[register()]] adds each public method as an `Element` macro that calls it on a wrapper around the element.
  */
-class SearchableBehavior extends Behavior
+class SearchableBehavior
 {
-    public const  EVENT_SHOULD_BE_SEARCHABLE = 'shouldBeSearchableEvent';
+    private const METHODS = [
+        'validatesCriteria',
+        'getIndices',
+        'searchableUsing',
+        'searchable',
+        'unsearchable',
+        'toSearchableArray',
+        'searchableRelations',
+        'getRelatedElements',
+        'shouldBeSearchable',
+    ];
+
+    public function __construct(public Element $owner) {}
+
+    /**
+     * Typed access to the macros, for code (and static analysis) that knows nothing about them.
+     */
+    public static function of(Element $element): self
+    {
+        return new self($element);
+    }
+
+    public static function register(): void
+    {
+        foreach (self::METHODS as $method) {
+            Element::macro($method, function (...$args) use ($method) {
+                /** @var Element $this */
+                return (new SearchableBehavior($this))->$method(...$args);
+            });
+        }
+    }
 
     public function validatesCriteria(ScoutIndex $scoutIndex): bool
     {
-        if (is_array($scoutIndex->criteria)) {
-            foreach ($scoutIndex->criteria as $query) {
-                $criteria = clone $query;
-                if ($criteria->id($this->owner->id)->exists()) {
-                    return true;
-                }
-                continue;
+        foreach (Arr::wrap($scoutIndex->criteria) as $query) {
+            if ((clone $query)->id($this->owner->id)->exists()) {
+                return true;
             }
-            return false;
         }
 
-
-        $criteria = clone $scoutIndex->criteria;
-
-        return $criteria
-            ->id($this->owner->id)
-            ->exists();
+        return false;
     }
 
     public function getIndices(): Collection
     {
+        $class = $this->owner::class;
+
         return Scout::$plugin
             ->getSettings()
             ->getIndices()
-            ->filter(function(ScoutIndex $scoutIndex) {
+            ->filter(function (ScoutIndex $scoutIndex) use ($class) {
                 if ($scoutIndex->replicaIndex) {
                     return false;
                 }
-                if (is_array($scoutIndex->criteria)) {
-                    $criteriaSiteIds = collect($scoutIndex->criteria)->map(function($criteria) {
-                        return Arr::wrap($criteria->siteId);
-                    })->flatten()->unique()->values()->toArray();
-                } else {
-                    $criteriaSiteIds = Arr::wrap($scoutIndex->criteria->siteId);
-                }
 
+                $criteriaSiteIds = collect(Arr::wrap($scoutIndex->criteria))
+                    ->map(fn ($criteria) => Arr::wrap($criteria->siteId))
+                    ->flatten()->unique()->values()->toArray();
 
-                $siteIds = array_map(function($siteId) {
-                    return (int)$siteId;
-                }, $criteriaSiteIds);
+                $siteIds = array_map(fn ($siteId) => (int) $siteId, $criteriaSiteIds);
 
-                if (is_array($scoutIndex->criteria)) {
-                    return in_array(get_class($this->owner), $scoutIndex->getElementType())
-                        && ($criteriaSiteIds[0] === '*' || in_array((int)$this->owner->siteId, $siteIds));
-                }
-
-                return $scoutIndex->getElementType() === get_class($this->owner)
-                    && ($criteriaSiteIds[0] === '*' || in_array((int)$this->owner->siteId, $siteIds));
+                return in_array($class, Arr::wrap($scoutIndex->getElementType()), true)
+                    && ($criteriaSiteIds[0] === '*' || in_array((int) $this->owner->siteId, $siteIds, true));
             });
     }
 
     public function searchableUsing(): Collection
     {
-        return $this->getIndices()->map(function(ScoutIndex $scoutIndex) {
+        return $this->getIndices()->map(function (ScoutIndex $scoutIndex) {
             return Scout::$plugin->getSettings()->getEngine($scoutIndex);
         });
     }
 
-    public function searchable(bool $propagate = true)
+    public function searchable(bool $propagate = true): void
     {
-        if (!$this->shouldBeSearchable()) {
+        if (! $this->shouldBeSearchable()) {
             return;
         }
 
-        $this->searchableUsing()->each(function(Engine $engine) use ($propagate) {
-            if (!$this->validatesCriteria($engine->scoutIndex)) {
-                return $engine->delete($this->owner);
+        $this->searchableUsing()->each(function (Engine $engine) use ($propagate) {
+            if (! $this->validatesCriteria($engine->scoutIndex)) {
+                $engine->delete($this->owner);
+
+                return;
             }
 
             if (Scout::$plugin->getSettings()->getQueue()) {
-                return Queue::push(new MakeSearchable([
-                    'id' => $this->owner->id,
-                    'siteId' => $this->owner->siteId,
-                    'indexName' => $engine->scoutIndex->indexName,
-                    'propagate' => $propagate,
-                ]),
-                    Scout::$plugin->getSettings()->priority,
-                    null,
-                    Scout::$plugin->getSettings()->ttr
-                );
+                MakeSearchable::dispatch($this->owner->id, $this->owner->siteId, $engine->scoutIndex->indexName, $propagate);
+
+                return;
             }
 
             if ($propagate) {
                 $this->searchableRelations();
             }
 
-            return $engine->update($this->owner);
+            $engine->update($this->owner);
         });
     }
 
     public function unsearchable(): void
     {
-        if (!Scout::$plugin->getSettings()->sync) {
+        if (! Scout::$plugin->getSettings()->sync) {
             return;
         }
 
@@ -139,21 +137,20 @@ class SearchableBehavior extends Behavior
 
     public function toSearchableArray(ScoutIndex $scoutIndex): array
     {
-        return (new Manager())
-            ->setSerializer(new AlgoliaSerializer())
+        return (new Manager)
+            ->setSerializer(new AlgoliaSerializer)
             ->createData(new Item($this->owner, $scoutIndex->getTransformer()))
-            ->toArray();
+            ->toArray() ?? [];
     }
 
     public function searchableRelations(): void
     {
-        if (!Scout::$plugin->getSettings()->indexRelations) {
+        if (! Scout::$plugin->getSettings()->indexRelations) {
             return;
         }
 
-        $this->getRelatedElements()->each(function(Element $relatedElement) {
-            /* @var SearchableBehavior $relatedElement */
-            $relatedElement->searchable(false);
+        $this->getRelatedElements()->each(function (Element $relatedElement) {
+            SearchableBehavior::of($relatedElement)->searchable(false);
         });
     }
 
@@ -161,75 +158,55 @@ class SearchableBehavior extends Behavior
     {
         $settings = Scout::$plugin->getSettings();
 
-        if (!$settings->sync) {
-            return new Collection();
+        if (! $settings->sync) {
+            return new Collection;
         }
 
-        if (!empty($settings->relatedElementTypes)) {
-            return Collection::make($settings->relatedElementTypes)
-                ->flatMap(function($className) {
-                    return $className::find()->relatedTo($this->owner)->site('*')->all();
-                });
-        }
+        $types = $settings->relatedElementTypes ?: [
+            Asset::class,
+            Entry::class,
+            User::class,
+            ...self::legacyElementTypes(),
+            ...(Plugins::isPluginEnabled('commerce') ? ['craft\commerce\elements\Product', 'craft\commerce\elements\Variant'] : []),
+        ];
 
-        $assets = Asset::find()->relatedTo($this->owner)->site('*')->all();
-        $categories = Category::find()->relatedTo($this->owner)->site('*')->all();
-        $entries = Entry::find()->relatedTo($this->owner)->site('*')->all();
-        $tags = Tag::find()->relatedTo($this->owner)->site('*')->all();
-        $users = User::find()->relatedTo($this->owner)->site('*')->all();
-        $globalSets = GlobalSet::find()->relatedTo($this->owner)->site('*')->all();
+        return Collection::make($types)
+            ->filter(fn (string $className) => class_exists($className))
+            ->flatMap(fn (string $className) => $className::find()->relatedTo($this->owner)->site('*')->all())
+            ->values();
+    }
 
-        $products = [];
-        $variants = [];
-        // @codeCoverageIgnoreStart
-        if (\Craft::$app->getPLugins()->isPluginEnabled('commerce')) {
-            if (class_exists(Product::class)) {
-                $products = Product::find()->relatedTo($this->owner)->site('*')->all();
-            }
-            if (class_exists(Variant::class)) {
-                $variants = Variant::find()->relatedTo($this->owner)->site('*')->all();
-            }
-        }
-        // @codeCoverageIgnoreEnd
-
-        return new Collection(array_merge(
-            $assets,
-            $categories,
-            $entries,
-            $tags,
-            $users,
-            $globalSets,
-            $products,
-            $variants
-        ));
+    /**
+     * Categories, tags and global sets come from the Yii2 adapter, and only have tables after its
+     * `add-…-support` commands ran.
+     *
+     * @return string[]
+     */
+    private static function legacyElementTypes(): array
+    {
+        return once(fn () => array_keys(array_filter([
+            'craft\elements\Category' => 'categories',
+            'craft\elements\Tag' => 'tags',
+            'craft\elements\GlobalSet' => 'globalsets',
+        ], fn (string $table, string $class) => class_exists($class) && Schema::hasTable($table), ARRAY_FILTER_USE_BOTH)));
     }
 
     public function shouldBeSearchable(): bool
     {
-        if (!Scout::$plugin->getSettings()->sync) {
+        if (! Scout::$plugin->getSettings()->sync) {
             return false;
         }
 
-        if ($this->owner->propagating) {
-            if (!Scout::$plugin->getSettings()->allowPropagation) {
-                return false;
-            }
+        if ($this->owner->propagating && ! Scout::$plugin->getSettings()->allowPropagation) {
+            return false;
         }
 
         if (ElementHelper::isDraftOrRevision($this->owner)) {
             return false;
         }
 
-        if (Event::hasHandlers(SearchableBehavior::class, self::EVENT_SHOULD_BE_SEARCHABLE)) {
-            $event = new ShouldBeSearchableEvent([
-                'element' => $this->owner,
-                'shouldBeSearchable' => true,
-            ]);
-            Event::trigger(SearchableBehavior::class, self::EVENT_SHOULD_BE_SEARCHABLE, $event);
+        event($event = new ShouldBeSearchableEvent($this->owner));
 
-            return $event->shouldBeSearchable;
-        }
-
-        return true;
+        return $event->shouldBeSearchable;
     }
 }

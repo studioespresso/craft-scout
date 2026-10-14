@@ -36,3 +36,5 @@ composer.lock
 /docs/.vitepress/dist
 /docs/.vitepress/cache
 
+.phpunit.cache
+.phpunit.result.cache

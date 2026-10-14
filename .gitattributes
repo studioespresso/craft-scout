@@ -2,9 +2,9 @@
 /.gitattributes export-ignore
 /.github/ export-ignore
 /.gitignore export-ignore
-/ecs.php export-ignore
+/pint.json export-ignore
+/phpunit.xml.dist export-ignore
 /phpstan.neon export-ignore
-/lib/ export-ignore
 /docs/ export-ignore
 /tests/ export-ignore
 

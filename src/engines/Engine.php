@@ -3,6 +3,10 @@
 namespace rias\scout\engines;
 
 use Algolia\AlgoliaSearch\Api\SearchClient;
+use CraftCms\Cms\Element\Queries\ElementQuery;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
+use rias\scout\events\AfterIndexImport;
 use rias\scout\IndexSettings;
 use rias\scout\Scout;
 use rias\scout\ScoutIndex;
@@ -25,6 +29,34 @@ abstract class Engine
     abstract public function getSettings(): array;
 
     abstract public function getTotalRecords(): int;
+
+    /**
+     * Imports every element matching the index criteria, in batches of `batch_size`.
+     *
+     * @param  (callable(int $updated, int $total, ElementQuery $query): void)|null  $progress  called after each batch
+     * @return int the number of elements
+     */
+    public function import(?callable $progress = null): int
+    {
+        // Clones: Craft 6 element queries can't be reused once they have run
+        $queries = array_map(fn (ElementQuery $query) => clone $query, Arr::wrap($this->scoutIndex->criteria));
+        $total = array_sum(array_map(fn (ElementQuery $query) => (clone $query)->count(), $queries));
+        $updated = 0;
+
+        foreach ($queries as $query) {
+            $query->chunk(Scout::$plugin->getSettings()->batch_size, function (Collection $elements) use (&$updated, $total, $query, $progress) {
+                $this->update($elements->all());
+                $updated += $elements->count();
+                if ($progress) {
+                    $progress($updated, $total, $query);
+                }
+            });
+        }
+
+        event(new AfterIndexImport($this->scoutIndex->indexName));
+
+        return $total;
+    }
 
     public function splitObjects(array $objects): array
     {
@@ -80,7 +112,7 @@ abstract class Engine
             $objects = $temp;
         }
 
-        return array_map(function($object) use ($data) {
+        return array_map(function ($object) use ($data) {
             return array_merge($data, $object);
         }, $objects);
     }

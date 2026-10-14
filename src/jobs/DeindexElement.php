@@ -2,35 +2,34 @@
 
 namespace rias\scout\jobs;
 
-use Craft;
-use craft\base\Element;
-use craft\queue\BaseJob;
+use CraftCms\Cms\Element\Element;
+use CraftCms\Cms\Queue\Job;
+use CraftCms\Cms\Support\Facades\Elements;
+use rias\scout\behaviors\SearchableBehavior;
+use rias\scout\Scout;
 
-class DeindexElement extends BaseJob
+class DeindexElement extends Job
 {
-    /** @var int */
-    public $id;
-
-    /** @var int|null */
-    public int|null $siteId = null;
-
-    public function execute($queue): void
+    public function __construct(public int $id = 0, public ?int $siteId = null)
     {
-        $element = Craft::$app->getElements()->getElementById($this->id, null, $this->siteId, [
-            'trashed' => null,
-        ]);
+        parent::__construct();
+        $this->timeout = Scout::$plugin->getSettings()->ttr;
+    }
 
-        if (!$element) {
+    public function handle(): void
+    {
+        $element = Elements::getElementById($this->id, null, $this->siteId, ['trashed' => null]);
+
+        if (! $element instanceof Element) {
             return;
         }
 
-        $relatedElements = $element->getRelatedElements();
+        $relatedElements = SearchableBehavior::of($element)->getRelatedElements();
 
-        $element->unsearchable();
+        SearchableBehavior::of($element)->unsearchable();
 
-        $relatedElements->each(function(Element $relatedElement) {
-            /* @var SearchableBehavior $relatedElement */
-            $relatedElement->searchable(false);
+        $relatedElements->each(function (Element $relatedElement) {
+            SearchableBehavior::of($relatedElement)->searchable(false);
         });
     }
 

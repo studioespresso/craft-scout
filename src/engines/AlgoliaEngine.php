@@ -2,22 +2,24 @@
 
 namespace rias\scout\engines;
 
-use Algolia\AlgoliaSearch\Api\SearchClient as Algolia;
-use craft\base\Element;
+use Algolia\AlgoliaSearch\Api\SearchClient;
+use Algolia\AlgoliaSearch\Exceptions\AlgoliaException;
+use CraftCms\Cms\Element\Element;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use rias\scout\behaviors\SearchableBehavior;
 use rias\scout\IndexSettings;
 use rias\scout\ScoutIndex;
 
 class AlgoliaEngine extends Engine
 {
-    /** @var \Algolia\AlgoliaSearch\Api\SearchClient */
+    /** @var SearchClient */
     protected $algolia;
 
-    /** @var \rias\scout\ScoutIndex */
+    /** @var ScoutIndex */
     public $scoutIndex;
 
-    public function __construct(ScoutIndex $scoutIndex, Algolia $algolia)
+    public function __construct(ScoutIndex $scoutIndex, SearchClient $algolia)
     {
         $this->scoutIndex = $scoutIndex;
         $this->algolia = $algolia;
@@ -26,9 +28,9 @@ class AlgoliaEngine extends Engine
     /**
      * Update the given model in the index.
      *
-     * @param array|Element $elements
+     * @param  array|Element  $elements
      *
-     * @throws \Algolia\AlgoliaSearch\Exceptions\AlgoliaException
+     * @throws AlgoliaException
      */
     public function update($elements)
     {
@@ -39,8 +41,9 @@ class AlgoliaEngine extends Engine
         $elements = new Collection(Arr::wrap($elements));
 
         if ($this->scoutIndex->enforceElementType) {
-            $elements = $elements->filter(function(Element $element) {
-                return get_class($element) === $this->scoutIndex->elementType;
+            $elementType = $this->scoutIndex->getElementType();
+            $elements = $elements->filter(function (Element $element) use ($elementType) {
+                return $element::class === $elementType;
             });
         }
 
@@ -49,7 +52,7 @@ class AlgoliaEngine extends Engine
         }
         $objects = $this->transformElements($elements);
 
-        if (!empty($objects)) {
+        if (! empty($objects)) {
             $this->algolia->saveObjects($this->scoutIndex->indexName, $objects);
         }
     }
@@ -62,7 +65,7 @@ class AlgoliaEngine extends Engine
 
         $elements = new Collection(Arr::wrap($elements));
 
-        $objectIds = $elements->map(function($object) {
+        $objectIds = $elements->map(function ($object) {
             if ($object instanceof Element) {
                 return $object->id;
             }
@@ -79,7 +82,7 @@ class AlgoliaEngine extends Engine
         }
 
         return $this->algolia->deleteBy($this->scoutIndex->indexName, [
-            'filters' => 'distinctID:' . implode(' OR distinctID:', $objectIds),
+            'filters' => 'distinctID:'.implode(' OR distinctID:', $objectIds),
         ]);
     }
 
@@ -118,9 +121,8 @@ class AlgoliaEngine extends Engine
 
     private function transformElements(Collection $elements): array
     {
-        $objects = $elements->map(function(Element $element) {
-            /** @var \rias\scout\behaviors\SearchableBehavior $element */
-            if (empty($searchableData = $element->toSearchableArray($this->scoutIndex))) {
+        $objects = $elements->map(function (Element $element) {
+            if (empty($searchableData = SearchableBehavior::of($element)->toSearchableArray($this->scoutIndex))) {
                 return;
             }
 

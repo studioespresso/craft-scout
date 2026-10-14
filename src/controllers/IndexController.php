@@ -2,135 +2,93 @@
 
 namespace rias\scout\controllers;
 
-use Craft;
-use craft\helpers\Json;
-use craft\helpers\Queue;
-use craft\helpers\UrlHelper;
-use craft\web\Controller;
+use CraftCms\Cms\Http\RespondsWithFlash;
+use CraftCms\Cms\Support\Flash;
+use CraftCms\Cms\Support\Url;
+use Illuminate\Http\Request;
 use rias\scout\engines\Engine;
 use rias\scout\jobs\ImportIndex;
 use rias\scout\Scout;
 use rias\scout\utilities\ScoutUtility;
+use Symfony\Component\HttpFoundation\Response;
 
-class IndexController extends Controller
+/**
+ * The Scout Indices utility's actions.
+ */
+class IndexController
 {
-    public function actionFlush()
-    {
-        $this->requirePostRequest();
+    use RespondsWithFlash;
 
-        $engine = $this->getEngine();
+    public function flush(Request $request): Response
+    {
+        $engine = $this->getEngine($request);
         $engine->flush();
 
-        Craft::$app->getSession()->setNotice("Flushed index {$engine->scoutIndex->indexName}");
-
-        return $this->redirect(UrlHelper::url('utilities/' . ScoutUtility::id()));
+        return $this->asSuccess("Flushed index {$engine->scoutIndex->indexName}", redirect: $this->utilityUrl());
     }
 
-    public function actionImport()
+    public function import(Request $request): Response
     {
-        $this->requirePostRequest();
+        $engine = $this->getEngine($request);
 
-        $engine = $this->getEngine();
-
-        if (Scout::$plugin->getSettings()->queue) {
-            Queue::push(new ImportIndex([
-                'indexName' => $engine->scoutIndex->indexName,
-
-            ]),
-                Scout::$plugin->getSettings()->priority,
-                null,
-                Scout::$plugin->getSettings()->ttr
-            );
-            Craft::$app->getSession()->setNotice("Queued job to update element(s) in {$engine->scoutIndex->indexName}");
-
-            return $this->redirect(UrlHelper::url('utilities/' . ScoutUtility::id()));
-        }
-
-        // check if $engine->scoutIndex->criteria is iterable
-        if (is_array($engine->scoutIndex->criteria)) {
-            // use array_reduce to get the count of elements
-            $elementsCount = array_reduce($engine->scoutIndex->criteria, function($carry, $query) {
-                return $carry + $query->count();
-            }, 0);
-
-            $elementsUpdated = 0;
-
-            foreach ($engine->scoutIndex->criteria as $query) {
-                $batch = $query->batch(
-                    Scout::$plugin->getSettings()->batch_size
-                );
-
-                foreach ($batch as $elements) {
-                    $engine->update($elements);
-                }
-            }
-        } else {
-            $elementsCount = $engine->scoutIndex->criteria->count();
-
-            $elementsUpdated = 0;
-            $batch = $engine->scoutIndex->criteria->batch(
-                Scout::$plugin->getSettings()->batch_size
-            );
-
-            foreach ($batch as $elements) {
-                $engine->update($elements);
-            }
-        }
-
-        Craft::$app->getSession()->setNotice("Updated {$elementsCount} element(s) in {$engine->scoutIndex->indexName}");
-
-        return $this->redirect(UrlHelper::url('utilities/' . ScoutUtility::id()));
+        return $this->asSuccess($this->runImport($engine), redirect: $this->utilityUrl());
     }
 
-    public function actionRefresh()
+    public function refresh(Request $request): Response
     {
-        $this->requirePostRequest();
+        $engine = $this->getEngine($request);
+        $engine->flush();
 
-        $this->actionFlush();
-        $this->actionImport();
-
-        return $this->redirect(UrlHelper::url('utilities/' . ScoutUtility::id()));
+        return $this->asSuccess("Flushed index {$engine->scoutIndex->indexName}. {$this->runImport($engine)}", redirect: $this->utilityUrl());
     }
 
-    public function actionUpdateSettings()
+    public function updateSettings(Request $request): Response
     {
-        $this->requirePostRequest();
+        $engine = $this->getEngine($request);
+        if (! $engine->scoutIndex->indexSettings) {
+            Flash::error("Skipped {$engine->scoutIndex->indexName}, no index settings configured");
 
-        $engine = $this->getEngine();
-
-        if ($engine->scoutIndex->indexSettings === null) {
-            Craft::$app->getSession()->setError("Skipped {$engine->scoutIndex->indexName}, no index settings configured");
-
-            return $this->redirect(UrlHelper::url('utilities/' . ScoutUtility::id()));
+            return redirect($this->utilityUrl());
         }
-
         $engine->updateSettings($engine->scoutIndex->indexSettings);
 
-        Craft::$app->getSession()->setNotice("Updated settings for index {$engine->scoutIndex->indexName}");
-
-        return $this->redirect(UrlHelper::url('utilities/' . ScoutUtility::id()));
+        return $this->asSuccess("Updated settings for index {$engine->scoutIndex->indexName}", redirect: $this->utilityUrl());
     }
 
-    public function actionDumpSettings()
+    public function dumpSettings(Request $request): Response
     {
-        $engine = $this->getEngine();
-        $settings = $engine->getSettings();
-        $content = Json::encode($settings, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
-        $attachmentName = "scout-{$engine->scoutIndex->indexName}-settings.json";
+        $engine = $this->getEngine($request);
+        $content = json_encode($engine->getSettings(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
 
-        return $this->response->sendContentAsFile($content, $attachmentName, [
-            'mimeType' => 'application/json',
+        return response()->streamDownload(fn () => print ($content), "scout-{$engine->scoutIndex->indexName}-settings.json", [
+            'Content-Type' => 'application/json',
         ]);
     }
 
-    private function getEngine(): Engine
+    private function runImport(Engine $engine): string
     {
-        $index = Craft::$app->getRequest()->getRequiredBodyParam('index');
-        $engines = Scout::$plugin->getSettings()->getEngines();
+        if (Scout::$plugin->getSettings()->queue) {
+            ImportIndex::dispatch($engine->scoutIndex->indexName);
 
-        /* @var \rias\scout\engines\Engine $engine */
-        return $engines->first(function(Engine $engine) use ($index) {
-            return $engine->scoutIndex->indexName === $index;
-        });
+            return "Queued job to update element(s) in {$engine->scoutIndex->indexName}";
+        }
+
+        $count = $engine->import();
+
+        return "Updated {$count} element(s) in {$engine->scoutIndex->indexName}";
+    }
+
+    private function getEngine(Request $request): Engine
+    {
+        $index = (string) $request->input('index');
+        $engine = Scout::$plugin->getSettings()->getEngines()->first(fn (Engine $engine) => $engine->scoutIndex->indexName === $index);
+        abort_if($engine === null, 404, "Unknown index “{$index}”");
+
+        return $engine;
+    }
+
+    private function utilityUrl(): string
+    {
+        return Url::cpUrl('utilities/'.ScoutUtility::id());
     }
 }

@@ -5,7 +5,7 @@ title: Replicas
 
 Replicas can be created with the `replicas` function on `IndexSettings`. To configure replicas, include them in the `indices` array and set their `replicaIndex` to `true` so that they are not included in any syncing operations.
 
-Replica indices can have their configuration updated using the `./craft scout/settings/update` console command.
+Replica indices can have their configuration updated using the `php craft scout/settings/update` console command.
 
 ```php
 <?php

@@ -2,121 +2,85 @@
 
 namespace rias\scout\jobs;
 
-use craft\base\Element;
-use craft\elements\db\ElementQuery;
-use craft\queue\BaseJob;
+use CraftCms\Cms\Element\Element;
+use CraftCms\Cms\Element\Queries\ElementQuery;
+use CraftCms\Cms\Queue\Job;
+use Illuminate\Support\Arr;
+use rias\scout\behaviors\SearchableBehavior;
+use rias\scout\engines\Engine;
 use rias\scout\Scout;
 use rias\scout\ScoutIndex;
 
-class MakeSearchable extends BaseJob
+class MakeSearchable extends Job
 {
-    /** @var int */
-    public $id;
+    public function __construct(
+        public int $id,
+        public ?int $siteId,
+        public string $indexName,
+        public bool $propagate = true,
+    ) {
+        parent::__construct();
+        $this->timeout = Scout::$plugin->getSettings()->ttr;
+    }
 
-    /** @var int */
-    public $siteId;
-
-    /** @var string */
-    public $indexName;
-
-    /** @var bool */
-    public $propagate = true;
-
-    public function execute($queue): void
+    public function handle(): void
     {
-        $element = $this->getElement();
+        $element = $this->findElement(enabledOnly: true);
         if ($element) {
             // Enabled element found
             $this->getEngine()->update($element);
 
             if ($this->propagate) {
-                $element->searchableRelations();
+                SearchableBehavior::of($element)->searchableRelations();
             }
-        } else {
-            // Element not found, checking if it was disabled and needs to be de-indexed.
-            $element = $this->getAnyElement();
-            if ($element) {
-                if (is_array($element)) {
-                    collect($element)->each(function($element) {
-                        if (!$element->shouldBeSearchable()) {
-                            $element->unsearchable();
-                        }
-                    });
-                } else {
-                    if (!$element->shouldBeSearchable()) {
-                        $element->unsearchable();
-                    }
-                }
-            }
+
+            return;
+        }
+
+        // Element not found, checking if it was disabled and needs to be de-indexed.
+        $element = $this->findElement(enabledOnly: false);
+        if ($element && ! SearchableBehavior::of($element)->shouldBeSearchable()) {
+            SearchableBehavior::of($element)->unsearchable();
         }
     }
 
     protected function defaultDescription(): string
     {
-        if (!$element = $this->getAnyElement()) {
+        $element = $this->getIndex() ? $this->findElement(enabledOnly: false) : null;
+        if (! $element) {
             return '';
         }
 
-        if (is_array($element)) {
-            $element = end($element);
-        }
-
-        return sprintf(
-            'Indexing “%s” in “%s”',
-            ($element->title ?? $element->id),
-            $this->indexName
-        );
+        return sprintf('Indexing “%s” in “%s”', $element->title ?? $element->id, $this->indexName);
     }
 
     /**
-     * We use this method instead of setting a prop in the constructor,
-     * because Yii will serialize the entire class into the queue table,
-     * including the gigantic element prop.
-     *
-     * @return Element
+     * Looks the element up by ID instead of storing it on the job, which would serialize the whole element.
      */
-    private function getElement()
+    private function findElement(bool $enabledOnly): ?Element
     {
-        if (is_array($this->getIndex()->criteria)) {
-            $element = collect($this->getIndex()->criteria)->first(function(ElementQuery $criteria) {
-                return $criteria->id($this->id)->siteId($this->siteId)->exists();
-            });
-            return $element->one();
+        foreach (Arr::wrap($this->getIndex()?->criteria) as $criteria) {
+            /** @var ElementQuery $query Cloned: Craft 6 element queries can't be reused once they have run */
+            $query = (clone $criteria)->id($this->id)->siteId($this->siteId);
+            if (! $enabledOnly) {
+                $query->status(null);
+            }
+            $element = $query->one();
+            if ($element instanceof Element) {
+                return $element;
+            }
         }
 
-        return $this->getIndex()
-            ->criteria
-            ->id($this->id)
-            ->siteId($this->siteId)
-            ->one();
+        return null;
     }
 
-    private function getAnyElement()
-    {
-        if (is_array($this->getIndex()->criteria)) {
-            $element = collect($this->getIndex()->criteria)->first(function(ElementQuery $criteria) {
-                return $criteria->id($this->id)->siteId($this->siteId)->status(null)->exists();
-            });
-            return $element->one();
-        }
-        
-        return $this->getIndex()
-            ->criteria
-            ->id($this->id)
-            ->status(null)
-            ->siteId($this->siteId)
-            ->one();
-    }
-
-    protected function getEngine()
+    protected function getEngine(): Engine
     {
         return Scout::$plugin->getSettings()->getEngine($this->getIndex());
     }
 
-    protected function getIndex()
+    protected function getIndex(): ?ScoutIndex
     {
-        return Scout::$plugin->getSettings()->getIndices()->first(function(ScoutIndex $scoutindex) {
-            return $scoutindex->indexName === $this->indexName;
-        });
+        return Scout::$plugin->getSettings()->getIndices()->first(fn (ScoutIndex $scoutIndex) => $scoutIndex->indexName === $this->indexName);
     }
 }

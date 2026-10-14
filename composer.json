@@ -2,7 +2,7 @@
     "name": "studioespresso/craft-scout",
     "description": "Craft Scout provides a simple solution for adding full-text search to your entries. Scout will automatically keep your search indexes in sync with your entries.",
     "type": "craft-plugin",
-    "version": "6.0.0",
+    "version": "7.0.0-beta.01",
     "keywords": [
         "craft",
         "cms",
@@ -26,39 +26,34 @@
         }
     ],
     "require": {
-        "php": "^8.2.0",
-        "craftcms/cms": "^5.0.0-beta.1",
+        "craftcms/cms": "^6.0.0-alpha.8",
         "algolia/algoliasearch-client-php": "^4.0",
         "league/fractal": "^0.21"
     },
-    "conflict": {
-        "craftcms/element-api": "<4.0.0"
-    },
-    "repositories": [
-        {
-            "type": "composer",
-            "url": "https://asset-packagist.org"
-        }
-    ],
     "require-dev": {
-        "vlucas/phpdotenv": "^5.3.0",
-        "codeception/codeception": "^5.0.0",
-        "codeception/module-asserts": "^3.0",
-        "codeception/lib-asserts": "^3.2.0",
-        "codeception/module-yii2": "^1.1.10",
-        "phpunit/phpunit": "^11.2.7",
-        "craftcms/ecs": "dev-main",
-        "craftcms/phpstan": "dev-main"
+        "larastan/larastan": "^3.12",
+        "laravel/pint": "^1.27",
+        "orchestra/testbench": "^11.0",
+        "fakerphp/faker": "^1.24",
+        "craftcms/yii2-adapter": "^6.0@alpha"
     },
+    "minimum-stability": "alpha",
+    "prefer-stable": true,
     "scripts": {
-        "check-cs": "ecs check --ansi",
-        "fix-cs": "ecs check --ansi --fix",
+        "check-cs": "pint --test",
+        "fix-cs": "pint",
         "phpstan": "phpstan --memory-limit=1G",
-        "ci": "ecs check --ansi --fix && phpstan --memory-limit=1G"
+        "ci": "pint && phpstan --memory-limit=1G",
+        "test": "phpunit"
     },
     "autoload": {
         "psr-4": {
             "rias\\scout\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "rias\\scout\\tests\\": "tests/"
         }
     },
     "extra": {
@@ -72,8 +67,8 @@
     },
     "config": {
         "allow-plugins": {
-            "yiisoft/yii2-composer": true,
-            "craftcms/plugin-installer": true
+            "craftcms/plugin-installer": true,
+            "yiisoft/yii2-composer": true
         }
     }
 }

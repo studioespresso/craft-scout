@@ -2,18 +2,13 @@
 
 namespace rias\scout\events;
 
-use craft\base\Element;
-use yii\base\Event;
-
 /**
- * This event fires right at the end of je ImportIndexJob, after every element has been imported.
+ * Dispatched at the end of an index import, after every element has been imported.
  */
-class AfterIndexImport extends Event
+class AfterIndexImport
 {
-    /**
-     * The index that has been imported
-     *
-     * @var string
-     */
-    public string $indexName;
+    public function __construct(
+        /** The index that has been imported */
+        public string $indexName,
+    ) {}
 }

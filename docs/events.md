@@ -5,18 +5,14 @@ title: Events
 
 ## ShouldBeSearchableEvent
 
-This event allows you to customize which elements or element types get checked on save (or more specifically, every time the `SearchableBehaviour` is triggered).
+This event allows you to customize which elements or element types get checked on save (or more specifically, every time `shouldBeSearchable()` is called on an element).
 
-```php 
-
-use rias\scout\behaviors\SearchableBehavior;
+```php
+use Illuminate\Support\Facades\Event;
 use rias\scout\events\ShouldBeSearchableEvent;
 
-Event::on(
-    SearchableBehavior::class, 
-    SearchableBehavior::EVENT_SHOULD_BE_SEARCHABLE, 
-    function (ShouldBeSearchableEvent $event) {
-        $event->shouldBeSearchable = false;
+Event::listen(function (ShouldBeSearchableEvent $event) {
+    $event->shouldBeSearchable = false;
 });
 ```
 
@@ -24,23 +20,19 @@ The event has a properties:
 - $element (the element being saved)
 - $shouldBeSearchable (wether or not the element should be searchable, defaults to `true`)
 
-An example use-case for this would be to check the type of the element that's being saved and settings `shouldBeSearchable` to `false` when it's a Matrix block.
+An example use-case for this would be to check the type of the element that's being saved and settings `shouldBeSearchable` to `false` when it's a nested entry.
 
 ## AfterIndexImport
 
-This event runs at the end of the `ImportIndex` job, when every item has been processed.
+This event runs at the end of every index import (the `ImportIndex` queue job, `scout:index:import` and the utility's Import/Refresh buttons), when every item has been processed.
 
-```php 
-
+```php
+use Illuminate\Support\Facades\Event;
 use rias\scout\events\AfterIndexImport;
-use rias\scout\jobs\ImportIndex;
 
-Event::on(
-    ImportIndex::class,
-    ImportIndex::EVENT_AFTER_INDEX_IMPORT,
-    function (AfterIndexImport $event) {
-        // Your code here
-    });
+Event::listen(function (AfterIndexImport $event) {
+    // Your code here
+});
 ```
 
 The event has one property:

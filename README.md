@@ -6,7 +6,7 @@ Craft Scout provides a simple solution for adding full-text search to your entri
 
 ## Requirements
 
-This plugin requires Craft CMS 4.x or later and PHP 8.0.2 or later.
+Version 7.x requires Craft CMS 6 (which runs on Laravel) and PHP 8.5. For Craft 5, use version 6.x.
 
 ## Installation
 
@@ -17,15 +17,18 @@ Open your terminal and go to your Craft project:
 cd /path/to/my-craft-project.dev
 
 # tell Composer to install the plugin
-composer require studioespresso/craft-scout
+composer require studioespresso/craft-scout:^7.0@beta
 
 # tell Craft to install the plugin
-php craft plugin/install scout
+php craft plugin:install scout
 ```
 
 ## Setup
 
-To define your indices, copy the [scout.php](config/scout.php) file to your `config` folder.
+To define your indices, copy the [scout.php](config/scout.php) file to `config/craft/scout.php` (or run `php artisan vendor:publish --tag=scout`). Values set there override the plugin settings in the control panel.
+
+> [!NOTE]
+> Index definitions contain closures and element queries, so a project using Scout can't run `php artisan config:cache`.
 
 ```php
 <?php
@@ -111,16 +114,16 @@ return [
     'indices'       => [
         \rias\scout\ScoutIndex::create('Blog')
             // Scout uses this by default, so this is optional
-            ->elementType(\craft\elements\Entry::class)
+            ->elementType(\CraftCms\Cms\Entry\Elements\Entry::class)
             // If you don't define a siteId, the primary site is used
-            ->criteria(function (\craft\elements\db\EntryQuery $query) {
+            ->criteria(function (\CraftCms\Cms\Element\Queries\EntryQuery $query) {
                 return $query->section('blog');
             })
             /*
              * The element gets passed into the transform function, you can omit this
              * and Scout will use the \rias\scout\ElementTransformer class instead
             */
-            ->transformer(function (\craft\elements\Entry $entry) {
+            ->transformer(function (\CraftCms\Cms\Entry\Elements\Entry $entry) {
                 return [
                     'title' => $entry->title,
                     'body' => $entry->body,
@@ -128,7 +131,7 @@ return [
             })
             /*
              * You can use this to define index settings that get synced when you call
-             * the ./craft scout/settings/update console command. This way you can
+             * the php craft scout/settings/update console command. This way you can
              * keep your index settings in source control. The IndexSettings
              * object provides autocompletion for all Algolia's settings
             */
@@ -141,13 +144,16 @@ return [
 ```
 
 #### `->elementType(string $class)`
-The element type that this index contains, by default Scout uses `craft\elements\Entry::class`
+The element type that this index contains, by default Scout uses `CraftCms\Cms\Entry\Elements\Entry::class`. Craft 5 class names like `craft\elements\Entry` still work (Craft 6 aliases them).
 
 Craft's default element type classes are:
 
-- `craft\elements\Asset`
-- `craft\elements\Entry`
-- `craft\elements\User`
+- `CraftCms\Cms\Asset\Elements\Asset`
+- `CraftCms\Cms\Entry\Elements\Entry`
+- `CraftCms\Cms\User\Elements\User`
+- `CraftCms\Cms\Address\Elements\Address`
+
+Categories, tags and global sets (`craft\elements\Category`…) are available when the Yii2 adapter's support for them is enabled.
 
 #### `->criteria(callable $query)`
 This function accepts an `ElementQuery` and should also return an `ElementQuery`
@@ -163,7 +169,7 @@ The [transformer](http://fractal.thephpleague.com/transformers/) that should be 
 
 ```php
 // Can be set to a function
-->transformer(function(craft\elements\Entry $entry) {
+->transformer(function(\CraftCms\Cms\Entry\Elements\Entry $entry) {
     return [
         'title' => $entry->title,
         'id' => $entry->id,
@@ -182,7 +188,7 @@ Your custom transformer class would look something like this:
 ```php
 <?php
 
-use craft\elements\Entry;
+use CraftCms\Cms\Entry\Elements\Entry;
 use League\Fractal\TransformerAbstract;
 
 class MyTransformerClassName extends TransformerAbstract
@@ -211,12 +217,12 @@ class MyTransformerClassName extends TransformerAbstract
 
 #### `->indexSettings(IndexSettings $settings)`
 
-You can use this to define index settings that get synced when you call the `./craft scout/settings/update` console command. 
+You can use this to define index settings that get synced when you call the `php craft scout/settings/update` console command. 
 This way you can keep your index settings in source control. 
 The IndexSettings object provides autocompletion for all Algolia's settings
 
 > [!NOTE]  
-> Note that settings are not synced automatically, but only when the `./craft scout/settings/update` console command is run.
+> Note that settings are not synced automatically, but only when the `php craft scout/settings/update` console command is run.
 
 ```php
 ->indexSettings(
@@ -229,7 +235,7 @@ The IndexSettings object provides autocompletion for all Algolia's settings
 
 Replicas can be created with the `replicas` function on `IndexSettings`. To configure replicas, include them in the `indices` array and set their `replicaIndex` to `true` so that they are not included in any syncing operations.
 
-Replica indices can have their configuration updated using the `./craft scout/settings/update` console command.
+Replica indices can have their configuration updated using the `php craft scout/settings/update` console command.
 
 ```php
 <?php
@@ -263,13 +269,13 @@ You can access the Algolia settings set in your config file through the followin
 ```
 
 ## Console commands
-Scout provides two easy console commands for managing your indices.
+Scout provides console commands for managing your indices. They're available as `scout:index:import` etc. (also through `php artisan`); the Craft 5 names like `scout/index/import` still work.
 
 ### Importing
 To import one or all indices you can run the following console command
 
 ```
-./craft scout/index/import <indexName?>
+php craft scout/index/import <indexName?>
 ```
 
 The `indexName` argument is not required, all your mappings will be imported when you omit it.
@@ -278,7 +284,7 @@ The `indexName` argument is not required, all your mappings will be imported whe
 Clearing an index is as easy as running a command in your console.
 
 ```
-./craft scout/index/flush <indexName?>
+php craft scout/index/flush <indexName?>
 ```
 
 As with the import command, `indexName` is not required.
@@ -289,7 +295,7 @@ When flushing, Scout will ask you to confirm that you really want to clear all t
 Does a flush/clear first and then imports the index again.
 
 ```
-./craft scout/index/refresh <indexName?>
+php craft scout/index/refresh <indexName?>
 ```
 
 ## Skipping an Element
@@ -321,18 +327,14 @@ ScoutIndex::create()
 
 ### ShouldBeSearchableEvent
 
-This event allows you to customize which elements or element types get checked on save (or more specifically, every time the `SearchableBehaviour` is triggered).
+This event allows you to customize which elements or element types get checked on save (or more specifically, every time `shouldBeSearchable()` is called on an element).
 
-```php 
-
-use rias\scout\behaviors\SearchableBehavior;
+```php
+use Illuminate\Support\Facades\Event;
 use rias\scout\events\ShouldBeSearchableEvent;
 
-Event::on(
-    SearchableBehavior::class, 
-    SearchableBehavior::EVENT_SHOULD_BE_SEARCHABLE, 
-    function (ShouldBeSearchableEvent $event) {
-        $event->shouldBeSearchable = false;
+Event::listen(function (ShouldBeSearchableEvent $event) {
+    $event->shouldBeSearchable = false;
 });
 ```
 
@@ -340,23 +342,19 @@ The event has a properties:
 - $element (the element being saved)
 - $shouldBeSearchable (wether or not the element should be searchable, defaults to `true`)
 
-An example use-case for this would be to check the type of the element that's being saved and settings `shouldBeSearchable` to `false` when it's a Matrix block.
+An example use-case for this would be to check the type of the element that's being saved and settings `shouldBeSearchable` to `false` when it's a nested entry.
 
 ### AfterIndexImport
 
-This event runs at the end of the `ImportIndex` job, when every item has been processed.
+This event runs at the end of every index import (the `ImportIndex` queue job, `scout:index:import` and the utility's Import/Refresh buttons), when every item has been processed.
 
-```php 
-
+```php
+use Illuminate\Support\Facades\Event;
 use rias\scout\events\AfterIndexImport;
-use rias\scout\jobs\ImportIndex;
 
-Event::on(
-    ImportIndex::class,
-    ImportIndex::EVENT_AFTER_INDEX_IMPORT,
-    function (AfterIndexImport $event) {
-        // Your code here
-    });
+Event::listen(function (AfterIndexImport $event) {
+    // Your code here
+});
 ```
 
 The event has one property:
@@ -366,6 +364,24 @@ An example use-case for this would be to keep a log or dateLastImported if you'r
 
 
 ---
+
+## Development
+
+```bash
+composer install
+composer test    # PHPUnit: unit tests, plus feature tests on a real Craft install (in-memory SQLite, Craft's PluginTestCase)
+composer ci      # Pint + Larastan
+```
+
+The feature tests use `tests/Support/FakeEngine` (records engine calls in the cache) and `FakeSearchClient` (an in-memory Algolia client). `CRAFT_EPHEMERAL` is set in `phpunit.xml.dist` so Craft doesn't write project config YAML into the testbench app between runs.
+
+## Upgrading to 7.x (Craft 6)
+
+- Move `config/scout.php` to `config/craft/scout.php`. Craft 5's per-environment format (`'*'`, `'production'` keys) isn't supported: use `env()`. `$ENV_VAR` strings for the Algolia keys still work.
+- Events are Laravel events now: `Event::listen(ShouldBeSearchableEvent::class, …)` instead of `Event::on(SearchableBehavior::class, SearchableBehavior::EVENT_SHOULD_BE_SEARCHABLE, …)`, and `Event::listen(AfterIndexImport::class, …)` instead of `ImportIndex::EVENT_AFTER_INDEX_IMPORT`.
+- Craft 6 has no behaviors: `entry.searchable()`, `entry.shouldBeSearchable()` and the other Scout methods are element macros, so they keep working. In PHP code that needs types, use `SearchableBehavior::of($element)->searchable()`.
+- The `priority` setting is ignored; `ttr` sets the jobs' timeout.
+- Element queries in your index criteria can't be reused once they've run in Craft 6. If your own code runs a `$scoutIndex->criteria` query, `clone` it first.
 
 ## Upgrading from 1.x
 

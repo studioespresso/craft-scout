@@ -1,16 +1,16 @@
 <?php
+
 /*
  * Config scout.php
  *
  * This file exists only as a template for the Scout settings.
  * It does nothing on its own.
  *
- * Don't edit this file, instead copy it to 'craft/config' as 'scout.php'
- * and make your changes there to override default settings.
+ * Don't edit this file, instead copy it to 'config/craft/scout.php' (or run
+ * `php artisan vendor:publish --tag=scout`) and make your changes there to
+ * override default settings. Use env() for values that differ per environment.
  *
- * Once copied to 'craft/config', this file will be multi-environment aware as
- * well, so you can have different settings groups for each environment, just as
- * you do for 'general.php'
+ * Index definitions contain closures, so `php artisan config:cache` can't be used.
  */
 
 return [
@@ -28,14 +28,12 @@ return [
     'queue' => true,
 
     /*
-     * If queue is enabled, you can override the default time-to-reserve a job.
-     * https://www.yiiframework.com/extension/yiisoft/yii2-queue/doc/api/2.0/yii-queue-queue#$ttr-detail
+     * If queue is enabled, the number of seconds Scout's jobs may run before timing out.
      */
     'ttr' => 300,
 
     /*
-     * If queue is enabled, you can override the default priority for a job.
-     * https://www.yiiframework.com/extension/yiisoft/yii2-queue/doc/api/2.0/yii-queue-queue#priority()-detail
+     * Ignored since Scout 6: Laravel queues have no job priority.
      */
     'priority' => 1024,
 
@@ -66,7 +64,7 @@ return [
      * https://www.algolia.com/api-keys. This search key is not used in Scout
      * but can be used through the Scout variable in your template files.
      */
-    'search_api_key' => '$ALGOLIA_SEARCH_API_KEY', //optional
+    'search_api_key' => '$ALGOLIA_SEARCH_API_KEY', // optional
 
     /*
      * A collection of indices that Scout should sync to, these can be configured

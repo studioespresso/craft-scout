@@ -2,33 +2,28 @@
 
 namespace rias\scout\models;
 
-use Craft;
-use craft\base\Model;
-use craft\helpers\App;
+use CraftCms\Cms\Plugin\PluginSettings;
+use CraftCms\Cms\Support\Env;
+use CraftCms\Cms\Support\Facades\Deprecator;
 use Exception;
 use Illuminate\Support\Collection;
 use rias\scout\engines\AlgoliaEngine;
 use rias\scout\engines\Engine;
 use rias\scout\ScoutIndex;
 
-class Settings extends Model
+class Settings extends PluginSettings
 {
-    /** @var string */
     public string $pluginName = 'Scout';
 
-    /** @var bool */
     public bool $sync = true;
 
-    /** @var bool */
     public bool $indexRelations = true;
 
-    /** @var bool */
     public bool $queue = true;
 
-    /** @var int */
     public int $ttr = 300;
 
-    /** @var int */
+    /** @var int Ignored: Laravel queues have no job priority */
     public int $priority = 1024;
 
     /** @var string */
@@ -52,7 +47,6 @@ class Settings extends Model
     /* @var int */
     public int $batch_size = 1000;
 
-    /** @var bool */
     public bool $useOriginalRecordIfSplitValueIsArrayOfOne = true;
 
     /** @var string[] An array of ::class strings */
@@ -60,38 +54,37 @@ class Settings extends Model
 
     public bool $allowPropagation = false;
 
-    public function fields(): array
+    /**
+     * Indices hold closures and element queries, and only come from the config file: never store them.
+     */
+    public function validationData(): array
     {
-        $fields = parent::fields();
+        $data = parent::validationData();
+        unset($data['indices']);
 
-        // don't include indices by default
-        unset($fields['indices']);
-
-        return $fields;
+        return $data;
     }
 
-    public function extraFields(): array
+    public function getRules(): array
     {
         return [
-            'indices',
-            'engines',
+            'connect_timeout' => ['required', 'integer'],
+            'batch_size' => ['integer', 'min:1'],
+            'ttr' => ['integer'],
+            'priority' => ['integer'],
+            'sync' => ['boolean'],
+            'queue' => ['boolean'],
+            'useOriginalRecordIfSplitValueIsArrayOfOne' => ['boolean'],
+            'application_id' => ['required', 'string'],
+            'admin_api_key' => ['required', 'string'],
+            'search_api_key' => ['nullable', 'string'],
         ];
     }
 
-    public function rules(): array
+    public function getQueue(): bool
     {
-        return [
-            [['connect_timeout', 'batch_size', 'ttr', 'priority'], 'integer'],
-            [['sync', 'queue', 'useOriginalRecordIfSplitValueIsArrayOfOne'], 'boolean'],
-            [['application_id', 'admin_api_key', 'search_api_key'], 'string'],
-            [['application_id', 'admin_api_key', 'connect_timeout'], 'required'],
-        ];
-    }
-
-    public function getQueue()
-    {
-        if (!$this->queue) {
-            Craft::$app->getDeprecator()->log(__CLASS__ . 'queue', 'Disabling the `queue` option will no longer be supported in the next version of Scout');
+        if (! $this->queue) {
+            Deprecator::log(__CLASS__.'queue', 'Disabling the `queue` option will no longer be supported in the next version of Scout');
         }
 
         return $this->queue;
@@ -104,17 +97,17 @@ class Settings extends Model
 
     public function getEngines(): Collection
     {
-        return $this->getIndices()->map(function(ScoutIndex $scoutIndex) {
+        return $this->getIndices()->map(function (ScoutIndex $scoutIndex) {
             return $this->getEngine($scoutIndex);
         });
     }
 
     public function getEngine(ScoutIndex $scoutIndex): Engine
     {
-        $engine = Craft::$container->get($this->engine, [$scoutIndex]);
+        $engine = app()->make($this->engine, ['scoutIndex' => $scoutIndex]);
 
-        if (!$engine instanceof Engine) {
-            throw new Exception("Invalid engine {$this->engine}, must implement " . Engine::class);
+        if (! $engine instanceof Engine) {
+            throw new Exception("Invalid engine {$this->engine}, must implement ".Engine::class);
         }
 
         return $engine;
@@ -122,16 +115,16 @@ class Settings extends Model
 
     public function getApplicationId(): string
     {
-        return App::parseEnv($this->application_id);
+        return (string) Env::parse($this->application_id);
     }
 
     public function getAdminApiKey(): string
     {
-        return App::parseEnv($this->admin_api_key);
+        return (string) Env::parse($this->admin_api_key);
     }
 
     public function getSearchApiKey(): string
     {
-        return App::parseEnv($this->search_api_key);
+        return (string) Env::parse($this->search_api_key);
     }
 }

@@ -4,31 +4,49 @@ namespace rias\scout;
 
 use Algolia\AlgoliaSearch\Api\SearchClient;
 use Algolia\AlgoliaSearch\Configuration\SearchConfig;
-use Craft;
-use craft\base\Element;
-use craft\base\Plugin;
-use craft\events\DefineBehaviorsEvent;
-use craft\events\ElementEvent;
-use craft\events\RegisterComponentTypesEvent;
-use craft\helpers\ElementHelper;
-use craft\helpers\Queue;
-use craft\services\Elements;
-use craft\services\Utilities;
-use craft\web\twig\variables\CraftVariable;
+use CraftCms\Cms\Element\Contracts\ElementInterface;
+use CraftCms\Cms\Element\Element;
+use CraftCms\Cms\Element\ElementHelper;
+use CraftCms\Cms\Element\Events\ElementDeleted;
+use CraftCms\Cms\Element\Events\ElementDeleting;
+use CraftCms\Cms\Element\Events\ElementRestored;
+use CraftCms\Cms\Element\Events\ElementSaved;
+use CraftCms\Cms\Element\Events\ElementSlugAndUriUpdated;
+use CraftCms\Cms\Form\Controls\Lightswitch;
+use CraftCms\Cms\Form\Controls\Number;
+use CraftCms\Cms\Form\Controls\Text;
+use CraftCms\Cms\Form\Enums\ControlMode;
+use CraftCms\Cms\Form\Form;
+use CraftCms\Cms\Form\FormContext;
+use CraftCms\Cms\Form\Nodes\Field;
+use CraftCms\Cms\Plugin\Plugin;
+use CraftCms\Cms\Plugin\PluginSettings;
+use CraftCms\Cms\Twig\Variables\CraftVariable;
 use Exception;
-use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Event;
 use rias\scout\behaviors\SearchableBehavior;
+use rias\scout\console\DumpSettingsCommand;
+use rias\scout\console\FlushIndexCommand;
+use rias\scout\console\ImportIndexCommand;
+use rias\scout\console\RefreshIndexCommand;
+use rias\scout\console\UpdateSettingsCommand;
 use rias\scout\events\ShouldBeSearchableEvent;
 use rias\scout\jobs\DeindexElement;
 use rias\scout\jobs\IndexElement;
 use rias\scout\models\Settings;
 use rias\scout\utilities\ScoutUtility;
 use rias\scout\variables\ScoutVariable;
-use yii\base\Event;
+use WeakMap;
 
+use function CraftCms\Cms\t;
+
+/**
+ * @method Settings getSettings()
+ */
 class Scout extends Plugin
 {
     public const EDITION_STANDARD = 'standard';
+
     public const EDITION_PRO = 'pro';
 
     public static function editions(): array
@@ -39,111 +57,74 @@ class Scout extends Plugin
         ];
     }
 
-    /** @var \rias\scout\Scout|null */
-    public static ?Scout $plugin = null;
+    public static Scout $plugin;
 
     public bool $hasCpSettings = true;
 
-    /** @var \Illuminate\Support\Collection */
-    private $beforeDeleteRelated;
+    protected array $commands = [
+        FlushIndexCommand::class,
+        ImportIndexCommand::class,
+        RefreshIndexCommand::class,
+        UpdateSettingsCommand::class,
+        DumpSettingsCommand::class,
+    ];
 
-    public function init()
+    protected array $utilities = [
+        ScoutUtility::class,
+    ];
+
+    public function boot(): void
     {
-        Craft::$app->onInit(function() {
-            parent::init();
+        self::$plugin = $this;
 
-            self::$plugin = $this;
+        $this->app->singleton(SearchClient::class, function () {
+            $settings = $this->getSettings();
 
-            Craft::$container->setSingleton(SearchClient::class, function() {
-                $settings = self::$plugin->getSettings();
+            // The v4 client validates the credentials when the config is created and throws if either is empty.
+            // The client is injected into every engine, so resolving an engine on a site that hasn't configured
+            // Algolia yet (or uses a custom engine) would throw before any request is made. Placeholders let the
+            // client be constructed; an actual API call still fails.
+            $config = SearchConfig::create(
+                $settings->getApplicationId() ?: 'scout-application-id-not-configured',
+                $settings->getAdminApiKey() ?: 'scout-admin-api-key-not-configured'
+            );
 
-                // The v4 client validates the credentials when the config is
-                // created and throws if either is empty. The client is injected
-                // into every engine's constructor, so resolving an engine on a
-                // site that hasn't configured Algolia yet (or that uses a custom,
-                // non-Algolia engine) would throw before any request is made.
-                // Fall back to placeholders so the client can be constructed; an
-                // actual API call still fails, matching the v2/v3 behaviour of
-                // only surfacing missing credentials when Algolia is contacted.
-                $config = SearchConfig::create(
-                    $settings->getApplicationId() ?: 'scout-application-id-not-configured',
-                    $settings->getAdminApiKey() ?: 'scout-admin-api-key-not-configured'
-                );
+            $config->setConnectTimeout($settings->connect_timeout);
 
-                $config->setConnectTimeout($settings->connect_timeout);
-
-                return SearchClient::createWithConfig($config);
-            });
-
-            $request = Craft::$app->getRequest();
-            if ($request->getIsConsoleRequest()) {
-                $this->controllerNamespace = 'rias\scout\console\controllers\scout';
-            }
-
-            $this->validateConfig();
-            $this->registerBehaviors();
-            $this->registerVariables();
-            $this->registerEventHandlers();
-            $this->registerUtility();
+            return SearchClient::createWithConfig($config);
         });
+
+        $this->validateConfig();
+        SearchableBehavior::register();
+        CraftVariable::macro('scout', fn () => new ScoutVariable);
+        $this->registerEventHandlers();
     }
 
-    protected function createSettingsModel(): Settings
+    protected static function createSettings(): ?PluginSettings
     {
-        return new Settings();
+        return new Settings;
     }
 
-    public function getSettings(): Settings
+    public function settingsForm(FormContext $context = new FormContext): ?Form
     {
-        return parent::getSettings();
-    }
+        $overrides = array_keys((array) config('craft.scout', []));
+        $field = function (string $label, string $instructions, Text|Number|Lightswitch $control) use ($overrides) {
+            $overridden = in_array($control->path(), $overrides, true);
 
-    /** @codeCoverageIgnore */
-    protected function settingsHtml(): string
-    {
-        $overrides = Craft::$app->getConfig()->getConfigFromFile(strtolower($this->handle));
+            return Field::make(t($label, category: 'scout'), $control->mode($overridden ? ControlMode::ReadOnly : ControlMode::Editable))
+                ->instructions(t($instructions, category: 'scout'))
+                ->warning($overridden ? t('This is being overridden by the `{setting}` setting in `config/craft/scout.php`.', ['setting' => $control->path()], 'scout') : null);
+        };
 
-        return Craft::$app->getView()->renderTemplate('scout/settings', [
-            'settings' => $this->getSettings(),
-            'overrides' => array_keys($overrides),
+        return Form::make([
+            $field('Sync', 'Should Scout sync its indices automatically', Lightswitch::make('sync')),
+            $field('Queue', 'Should Scout use a queue for syncing', Lightswitch::make('queue')),
+            $field('Connection timeout', 'The connection timeout to Algolia in seconds', Number::make('connect_timeout')->min(1)),
+            $field('Batch size', 'This is used when running an import on a full index.', Number::make('batch_size')->min(1)),
+            $field('Application ID', 'The Algolia Application ID can be found in your [Algolia Account](https://www.algolia.com/api-keys). Can be an environment variable, like `$ALGOLIA_APPLICATION_ID`.', Text::make('application_id')),
+            $field('Admin API Key', 'The Algolia Admin API Key can be found in your [Algolia Account](https://www.algolia.com/api-keys). Can be an environment variable, like `$ALGOLIA_ADMIN_API_KEY`.', Text::make('admin_api_key')),
+            $field('Search API Key', 'The Algolia Search API Key can be found in your [Algolia Account](https://www.algolia.com/api-keys). Can be an environment variable, like `$ALGOLIA_SEARCH_API_KEY`.', Text::make('search_api_key')),
         ]);
-    }
-
-    private function registerUtility(): void
-    {
-        Event::on(
-            Utilities::class,
-            Utilities::EVENT_REGISTER_UTILITIES,
-            function(RegisterComponentTypesEvent $event) {
-                $event->types[] = ScoutUtility::class;
-            }
-        );
-    }
-
-    private function registerBehaviors(): void
-    {
-        // Register the behavior on the Element class
-        Event::on(
-            Element::class,
-            Element::EVENT_DEFINE_BEHAVIORS,
-            function(DefineBehaviorsEvent $event) {
-                $event->behaviors['searchable'] = SearchableBehavior::class;
-            }
-        );
-    }
-
-    private function registerVariables(): void
-    {
-        // Register our variables
-        Event::on(
-            CraftVariable::class,
-            CraftVariable::EVENT_INIT,
-            function(Event $event) {
-                /** @var CraftVariable $variable */
-                $variable = $event->sender;
-                $variable->set('scout', ScoutVariable::class);
-            }
-        );
     }
 
     private function validateConfig(): void
@@ -157,118 +138,72 @@ class Scout extends Plugin
 
     private function registerEventHandlers(): void
     {
-        $events = [
-            [Elements::class, Elements::EVENT_AFTER_SAVE_ELEMENT],
-            [Elements::class, Elements::EVENT_AFTER_RESTORE_ELEMENT],
-            [Elements::class, Elements::EVENT_AFTER_UPDATE_SLUG_AND_URI],
-        ];
-
-        foreach ($events as $event) {
-            Event::on(
-                $event[0],
-                $event[1],
-                function(ElementEvent $event) {
-                    /** @var SearchableBehavior $element */
-                    $element = $event->element;
-                    $baseElement = ElementHelper::rootElementIfCanonical($element);
-                    if ($baseElement) {
-                        /** @phpstan-var UrlManager $urlManager */
-                        if (!$baseElement->hasMethod('searchable') || !$baseElement->shouldBeSearchable()) {
-                            return;
-                        }
-
-                        if (Scout::$plugin->getSettings()->queue) {
-                            Queue::push(
-                                new IndexElement([
-                                    'id' => $baseElement->id,
-                                    'siteId' => $baseElement->site ? $baseElement->site->id : null,
-                                ]),
-                                Scout::$plugin->getSettings()->priority,
-                                null,
-                                Scout::$plugin->getSettings()->ttr
-                            );
-                        } else {
-                            $baseElement->searchable();
-                        }
-                    }
+        Event::listen(
+            [ElementSaved::class, ElementRestored::class, ElementSlugAndUriUpdated::class],
+            function (ElementSaved|ElementRestored|ElementSlugAndUriUpdated $event) {
+                $baseElement = ElementHelper::rootElementIfCanonical($event->element);
+                if (! $baseElement instanceof Element || ! SearchableBehavior::of($baseElement)->shouldBeSearchable()) {
+                    return;
                 }
-            );
-        }
 
-        Event::on(SearchableBehavior::class,
-            SearchableBehavior::EVENT_SHOULD_BE_SEARCHABLE, function(ShouldBeSearchableEvent $event) {
-                $element = $event->element;
-                $class = get_class($element);
-                if ($class === "craft\\commerce\\elements\\Order") {
-                    if (!$element->dateOrdered) {
-                        $event->shouldBeSearchable = false;
-                    }
+                if ($this->getSettings()->queue) {
+                    IndexElement::dispatch($baseElement->id, $baseElement->siteId);
+                } else {
+                    SearchableBehavior::of($baseElement)->searchable();
                 }
             }
         );
 
-        Event::on(
-            Elements::class,
-            Elements::EVENT_BEFORE_DELETE_ELEMENT,
-            function(ElementEvent $event) {
-                // Reset any related elements captured from a previous deletion.
-                $this->beforeDeleteRelated = new Collection();
-
-                /** @var SearchableBehavior $element */
-                $element = $event->element;
-
-                if (!$element->hasMethod('searchable') || !$element->shouldBeSearchable()) {
-                    return;
-                }
-
-                // Only run this through the queue if the user has that enabled
-                if (Scout::$plugin->getSettings()->queue) {
-                    Queue::push(
-                        new DeindexElement([
-                            'id' => $element->id,
-                            'siteId' => $element->site ? $element->site->id : null,
-                        ]),
-                        Scout::$plugin->getSettings()->priority,
-                        null,
-                        Scout::$plugin->getSettings()->ttr
-                    );
-
-                    return;
-                }
-
-                // Sync path: capture the related elements now, while the relations
-                // still exist. Once the element is deleted its relations are gone,
-                // so EVENT_AFTER_DELETE_ELEMENT could no longer find them to re-index.
-                if (Scout::$plugin->getSettings()->indexRelations) {
-                    $this->beforeDeleteRelated = $element->getRelatedElements();
-                }
+        Event::listen(ShouldBeSearchableEvent::class, function (ShouldBeSearchableEvent $event) {
+            // (matched by name: Commerce isn't a dependency)
+            if ($event->element::class === 'craft\commerce\elements\Order' && ! $event->element->dateOrdered) {
+                $event->shouldBeSearchable = false;
             }
-        );
+        });
 
-        Event::on(
-            Elements::class,
-            Elements::EVENT_AFTER_DELETE_ELEMENT,
-            function(ElementEvent $event) {
-                // Skip this step if we already ran the DeIndex function earlier
-                if (Scout::$plugin->getSettings()->queue) {
-                    return;
-                }
-                /** @var SearchableBehavior $element */
-                $element = $event->element;
+        // Related elements, captured before a deletion (without the queue) while the relations still exist
+        $beforeDeleteRelated = new WeakMap;
 
-                if ($element->hasMethod('unsearchable')) {
-                    $element->unsearchable();
-                }
-
-                if ($this->beforeDeleteRelated) {
-                    $this->beforeDeleteRelated->each(function(Element $relatedElement) {
-                        /* @var SearchableBehavior $relatedElement */
-                        if ($relatedElement->hasMethod('searchable')) {
-                            $relatedElement->searchable(false);
-                        }
-                    });
-                }
+        Event::listen(ElementDeleting::class, function (ElementDeleting $event) use ($beforeDeleteRelated) {
+            $element = $event->element;
+            if (! $element instanceof Element || ! SearchableBehavior::of($element)->shouldBeSearchable()) {
+                return;
             }
-        );
+
+            if ($this->getSettings()->queue) {
+                DeindexElement::dispatch($element->id, $element->siteId);
+
+                return;
+            }
+
+            if ($this->getSettings()->indexRelations) {
+                $beforeDeleteRelated[$element] = SearchableBehavior::of($element)->getRelatedElements();
+            }
+        });
+
+        Event::listen(ElementDeleted::class, function (ElementDeleted $event) use ($beforeDeleteRelated) {
+            // Skip this step if we already queued a DeindexElement job
+            if ($this->getSettings()->queue || ! $event->element instanceof Element) {
+                return;
+            }
+
+            SearchableBehavior::of($event->element)->unsearchable();
+
+            foreach ($beforeDeleteRelated[$event->element] ?? [] as $relatedElement) {
+                SearchableBehavior::of($relatedElement)->searchable(false);
+            }
+            unset($beforeDeleteRelated[$event->element]);
+        });
+    }
+
+    /**
+     * Normalizes a class name, resolving aliases such as `craft\elements\Entry`.
+     *
+     * @param  class-string<ElementInterface>  $class
+     * @return class-string<ElementInterface>
+     */
+    public static function className(string $class): string
+    {
+        return class_exists($class) ? (new \ReflectionClass($class))->getName() : $class;
     }
 }

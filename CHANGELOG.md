@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## 7.0.0-beta.01 - Unreleased
+### Added
+- Craft CMS 6 (Laravel) support. Scout 6.x remains the version for Craft 5.
+
+### Changed
+- Settings come from `config/craft/scout.php`, a Laravel config file
+- `ShouldBeSearchableEvent` and `AfterIndexImport` are Laravel events (`Event::listen()`); `AfterIndexImport` now also fires for imports outside the queue
+- Scout's element methods are element macros instead of a behavior; `SearchableBehavior::of($element)` gives typed access
+- Console commands are `scout:index:import`, `scout:index:flush`, `scout:index:refresh`, `scout:settings:update` and `scout:settings:dump`; the `scout/…` names still work
+- The `priority` setting is ignored (Laravel queues have no priority), `ttr` sets the job timeout
+- Related categories, tags and global sets are only checked when the Yii2 adapter's support for them is enabled
+
+### Fixed
+- An index without `criteria()` now queries all sites, like indices with `criteria()`
+- The utility lists an index's sites correctly
+
 ## 6.0.0 - 2026-07-28
 ### Changed
 - Upgraded the [Algolia PHP API client](https://github.com/algolia/algoliasearch-client-php) from v2/v3 to **v4**. Algolia is retiring the API endpoints used by the older clients on August 14, 2026, so this upgrade is required to keep search working ([Algolia SDK versions notice](https://www.algolia.com/doc/libraries/sdk/v1/versions#php)).

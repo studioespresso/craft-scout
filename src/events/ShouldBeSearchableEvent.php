@@ -2,26 +2,22 @@
 
 namespace rias\scout\events;
 
-use craft\base\Element;
-use yii\base\Event;
+use CraftCms\Cms\Element\Element;
 
 /**
- * This event fires as apart of the chain that checks wether or not an element should be marked as searchable.
- * By settings `shouldBeSearchable` to false, you can change default behavior for certain elements or element types.
+ * Dispatched when Scout checks whether an element should be indexed. Set `shouldBeSearchable` to false to keep
+ * certain elements or element types out of the indices:
+ *
+ * ```php
+ * Event::listen(ShouldBeSearchableEvent::class, function (ShouldBeSearchableEvent $event) { … });
+ * ```
  */
-class ShouldBeSearchableEvent extends Event
+class ShouldBeSearchableEvent
 {
-    /**
-     * Element that is being saved.
-     *
-     * @var Element
-     */
-    public Element $element;
-
-    /**
-     * Wether or not the element should be marked as searchable.
-     *
-     * @var bool
-     */
-    public bool $shouldBeSearchable = true;
+    public function __construct(
+        /** Element that is being saved. */
+        public Element $element,
+        /** Whether or not the element should be marked as searchable. */
+        public bool $shouldBeSearchable = true,
+    ) {}
 }
